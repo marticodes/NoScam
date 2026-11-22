@@ -34,7 +34,7 @@ class ConversationAnalysisService {
                     )
                 }
 
-                val url = URL("http://10.0.2.2:3000/analyze-conversation")
+                val url = URL("https://noscam-backend.onrender.com/analyze-conversation")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     setRequestProperty("Content-Type", "application/json")

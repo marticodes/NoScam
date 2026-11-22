@@ -35,7 +35,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
     private fun registerTokenWithBackend(token: String) {
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val url = URL("http://10.0.2.2:3000/register-token")
+                val url = URL("https://noscam-backend.onrender.com/register-token")
                 val conn = url.openConnection() as HttpURLConnection
                 conn.requestMethod = "POST"
                 conn.setRequestProperty("Content-Type", "application/json")

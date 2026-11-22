@@ -14,7 +14,13 @@ const openai = new OpenAI({
 
 // Initialize Firebase Admin SDK
 try {
-  if (process.env.FIREBASE_SERVICE_ACCOUNT_PATH) {
+  if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
+    admin.initializeApp({
+      credential: admin.credential.cert(serviceAccount),
+    });
+    console.log('Firebase Admin SDK initialized using FIREBASE_SERVICE_ACCOUNT_JSON environment variable.');
+  } else if (process.env.FIREBASE_SERVICE_ACCOUNT_PATH) {
     const serviceAccountPath = path.resolve(process.env.FIREBASE_SERVICE_ACCOUNT_PATH);
     const serviceAccount = require(serviceAccountPath);
     admin.initializeApp({

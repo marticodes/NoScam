@@ -117,7 +117,7 @@ fun GrandmaScreen(onSignOut: () -> Unit = {}) {
                     val token = task.result
                     kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
                         try {
-                            val url = URL("http://10.0.2.2:3000/register-token")
+                            val url = URL("https://noscam-backend.onrender.com/register-token")
                             val conn = url.openConnection() as HttpURLConnection
                             conn.requestMethod = "POST"
                             conn.setRequestProperty("Content-Type", "application/json")
@@ -528,7 +528,7 @@ private suspend fun sendScamAlertApi(
     score: Int
 ): Result<String> = withContext(Dispatchers.IO) {
     try {
-        val url = URL("http://10.0.2.2:3000/send-alert")
+        val url = URL("https://noscam-backend.onrender.com/send-alert")
         val conn = url.openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
         conn.setRequestProperty("Content-Type", "application/json")
