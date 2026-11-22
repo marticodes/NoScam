@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "471430031874",
+    "project_id": "noscam-7944e",
+    "storage_bucket": "noscam-7944e.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:471430031874:android:07cafe4ae0d72f54d6d51b",
+        "android_client_info": {
+          "package_name": "com.example.noscam"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBUJywDVWPmCTI5TMclUai_MeutWfMqHns"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

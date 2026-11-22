@@ -1,0 +1,47 @@
+<resources>
+    <string name="app_name">Al tuo fianco</string>
+
+    <!-- Generic -->
+    <string name="action_back">Indietro</string>
+    <string name="action_logout">Esci</string>
+
+    <!-- Welcome -->
+    <string name="welcome_title">Benvenuti</string>
+    <string name="welcome_subtitle">Un aiuto semplice, sempre al tuo fianco.</string>
+    <string name="action_login">Accedi</string>
+    <string name="action_create_account">Crea un account</string>
+
+    <!-- Login / Register -->
+    <string name="login_title">Accedi</string>
+    <string name="register_title">Crea il tuo account</string>
+    <string name="register_role_question">Chi sei?</string>
+    <string name="role_grandma">Sono la nonna</string>
+    <string name="role_granddaughter">Sono la nipote</string>
+    <string name="field_name">Il tuo nome</string>
+    <string name="field_phone">Numero di telefono</string>
+    <string name="field_email">Email</string>
+    <string name="field_password">Password</string>
+    <string name="field_invite_code">Codice famiglia</string>
+    <string name="register_invite_hint">Chiedi il codice a tua nonna: lo trova nella sua schermata principale.</string>
+    <string name="action_register_submit">Registrati</string>
+
+    <!-- Errors -->
+    <string name="error_fill_all_fields">Per favore, compila tutti i campi.</string>
+    <string name="error_email_in_use">Esiste già un account con questa email.</string>
+    <string name="error_weak_password">La password è troppo corta. Usa almeno 6 caratteri.</string>
+    <string name="error_wrong_credentials">Email o password non corrette.</string>
+    <string name="error_network">Nessuna connessione a internet. Riprova.</string>
+    <string name="error_invalid_invite_code">Il codice famiglia non è valido.</string>
+    <string name="error_invite_already_used">Questo codice è già stato usato.</string>
+    <string name="error_generic">Qualcosa è andato storto. Riprova.</string>
+
+    <!-- Temporary Phase 1 home screens -->
+    <string name="home_greeting">Ciao, %1$s!</string>
+    <string name="family_code_label">Il tuo codice famiglia</string>
+    <string name="family_code_help">Comunicalo a tua nipote per collegarvi.</string>
+    <string name="grandma_waiting">In attesa che tua nipote si colleghi.</string>
+    <string name="grandma_connected">Sei collegata a tua nipote.</string>
+    <string name="granddaughter_connected">Sei collegata a tua nonna.</string>
+    <string name="granddaughter_no_group">Nessuna nonna collegata.</string>
+    <string name="placeholder_note">Schermata provvisoria (Fase 1)</string>
+</resources>
