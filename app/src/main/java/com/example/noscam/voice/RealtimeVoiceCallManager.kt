@@ -199,10 +199,7 @@ class RealtimeVoiceCallManager(context: Context) {
             _callState.value = CallState.DISCONNECTED
         }
 
-        scope.launch {
-            try {
-                jobToCancel?.join()
-            } catch (_: Exception) {}
+        mainHandler.post {
             cleanupResources(callId)
         }
     }
@@ -634,8 +631,8 @@ class RealtimeVoiceCallManager(context: Context) {
             conn.requestMethod = "POST"
             conn.setRequestProperty("Content-Type", "application/json")
             conn.doOutput = true
-            conn.connectTimeout = 10000
-            conn.readTimeout = 15000
+            conn.connectTimeout = 5000
+            conn.readTimeout = 5000
 
             val jsonPayload = JSONObject().apply {
                 put("sdp", offerSdpText)
