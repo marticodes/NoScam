@@ -1,3 +1,5 @@
+@file:Suppress("unused", "RedundantSuppression", "DEPRECATION", "SameParameterValue", "UNUSED_PARAMETER")
+
 package com.example.noscam.speech
 
 import android.content.Context
@@ -30,9 +32,10 @@ class SpeechToTextManager(private val context: Context) {
     var onListeningStateChanged: ((Boolean) -> Unit)? = null
 
     val isAvailable: Boolean
-        get() = SpeechRecognizer.isRecognitionAvailable(context) ||
-                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
+        get() = (SpeechRecognizer.isRecognitionAvailable(context)) ||
+                ((Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) && SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
 
+    @Suppress("unused")
     val conversationHistory: List<String>
         get() = ConversationHistoryManager.history
 
@@ -95,7 +98,7 @@ class SpeechToTextManager(private val context: Context) {
     private fun setupRecognizer() {
         destroyInternal(keepState = true)
         try {
-            if (preferOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (preferOnDevice && (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)) {
                 if (SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
                     try {
                         speechRecognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
@@ -139,20 +142,23 @@ class SpeechToTextManager(private val context: Context) {
 
                     when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH,
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+                        -> {
                             onPartialResult?.invoke("")
                             consecutiveNetworkErrors = 0
                             scheduleRestart(150)
                         }
                         SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
-                        SpeechRecognizer.ERROR_CLIENT -> {
+                        SpeechRecognizer.ERROR_CLIENT,
+                        -> {
                             Log.w(TAG, "Recognizer busy/client error. Resetting recognizer...")
                             onPartialResult?.invoke("")
                             scheduleResetAndRestart(300)
                         }
                         SpeechRecognizer.ERROR_NETWORK,
                         SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
-                        SpeechRecognizer.ERROR_SERVER -> {
+                        SpeechRecognizer.ERROR_SERVER,
+                        -> {
                             onPartialResult?.invoke("")
                             consecutiveNetworkErrors++
                             Log.w(TAG, "Network/Server speech error ($error), consecutive count: $consecutiveNetworkErrors")
@@ -172,7 +178,8 @@ class SpeechToTextManager(private val context: Context) {
                             stopListeningInternal()
                         }
                         SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
-                        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
+                        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
+                        -> {
                             Log.w(TAG, "Offline language pack missing or unsupported (error $error). Switching to standard speech recognizer...")
                             preferOnDevice = false
                             onPartialResult?.invoke("")
@@ -190,6 +197,7 @@ class SpeechToTextManager(private val context: Context) {
                     consecutiveNetworkErrors = 0
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val text = matches?.firstOrNull()
+                    Log.d(TAG, "onResults called. Matches count: ${matches?.size ?: 0}, text: '$text'")
                     if (!text.isNullOrBlank()) {
                         Log.d(TAG, "Final result: $text")
                         ConversationHistoryManager.addSegment(text)
@@ -208,6 +216,7 @@ class SpeechToTextManager(private val context: Context) {
                     consecutiveNetworkErrors = 0
                     val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val text = matches?.firstOrNull() ?: ""
+                    Log.d(TAG, "onPartialResults called. Matches count: ${matches?.size ?: 0}, text: '$text'")
                     if (text.isNotBlank()) {
                         Log.d(TAG, "Partial result: $text")
                         currentPartialText = text.trim()
@@ -224,6 +233,7 @@ class SpeechToTextManager(private val context: Context) {
         }
     }
 
+    @Suppress("SameParameterValue")
     private fun scheduleRestart(delayMs: Long) {
         mainHandler.removeCallbacksAndMessages(null)
         mainHandler.postDelayed({
@@ -331,22 +341,22 @@ class SpeechToTextManager(private val context: Context) {
                 try {
                     val result = analysisService.analyzeConversation(snapshotHistory)
                     result.fold(
-                        onSuccess = { gptResult ->
+                        { gptResult ->
                             if (gptResult.success) {
                                 GptAnalysisRepository.updateAnalysis(gptResult)
                                 Log.d(
                                     GPT_TAG,
                                     "GPT analysis finished successfully: risk_level=${gptResult.riskLevel}, " +
                                             "confidence=${gptResult.confidence}, reason=${gptResult.reason}, " +
-                                            "indicators=${gptResult.indicators}"
+                                            "indicators=${gptResult.indicators}",
                                 )
                             } else {
                                 Log.e(GPT_TAG, "GPT analysis failed: ${gptResult.reason}")
                             }
                         },
-                        onFailure = { err ->
+                        { err ->
                             Log.e(GPT_TAG, "GPT analysis failed with error: ${err.message}", err)
-                        }
+                        },
                     )
                 } catch (t: Throwable) {
                     Log.e(GPT_TAG, "GPT analysis failed with exception: ${t.message}", t)

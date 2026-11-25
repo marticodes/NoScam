@@ -1,3 +1,5 @@
+@file:Suppress("unused", "UNUSED_PARAMETER", "RedundantSuppression", "DEPRECATION", "SameParameterValue")
+
 package com.example.noscam.ui.grandma
 
 import android.Manifest
@@ -36,6 +38,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,7 +87,7 @@ fun GrandmaScreen(onSignOut: () -> Unit = {}) {
 
     val gptAnalysis by GptAnalysisRepository.latestAnalysis.collectAsState()
 
-    var consecutiveHighCount by remember { mutableStateOf(0) }
+    var consecutiveHighCount by remember { mutableIntStateOf(0) }
     var lastEvaluatedAnalysis by remember { mutableStateOf<com.example.noscam.data.repository.GptAnalysisResult?>(null) }
     var hasNotifiedForSession by remember { mutableStateOf(false) }
 
@@ -196,16 +199,20 @@ fun GrandmaScreen(onSignOut: () -> Unit = {}) {
     val speechManager = remember {
         SpeechToTextManager(context).apply {
             onPartialResult = { partial ->
+                Log.d("GrandmaScreen", "onPartialResult callback: '$partial'")
                 partialText = partial
             }
             onFinalResult = { text ->
+                Log.d("GrandmaScreen", "onFinalResult callback: '$text'")
                 finalizedText = if (finalizedText.isBlank()) text else "$finalizedText $text"
             }
             onErrorCallback = { err ->
+                Log.e("GrandmaScreen", "onErrorCallback: '$err'")
                 speechError = err
                 Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
             }
             onListeningStateChanged = { active ->
+                Log.d("GrandmaScreen", "onListeningStateChanged: active=$active")
                 isListening = active
                 if (!active) {
                     isGranddaughterNotified = false
@@ -248,14 +255,20 @@ fun GrandmaScreen(onSignOut: () -> Unit = {}) {
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
-        val audioGranted = permissions[Manifest.permission.RECORD_AUDIO] == true
+        val audioGranted = permissions[Manifest.permission.RECORD_AUDIO]
+            ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+        val phoneGranted = permissions[Manifest.permission.READ_PHONE_STATE]
+            ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED)
+
         if (audioGranted) {
             speechError = null
             speechManager.startListening()
-            callStateMonitor.start()
+            if (phoneGranted) {
+                callStateMonitor.start()
+            }
         } else {
             isListening = false
-            speechError = "Microphone permission denied."
+            speechError = "Microphone permission is required to recognize speech."
             Toast.makeText(context, "Microphone permission is required to recognize speech", Toast.LENGTH_SHORT).show()
         }
     }
@@ -300,24 +313,26 @@ fun GrandmaScreen(onSignOut: () -> Unit = {}) {
                 Manifest.permission.READ_PHONE_STATE
             ) == PackageManager.PERMISSION_GRANTED
 
-            if (hasAudioPermission) {
+            if (hasAudioPermission && hasPhonePermission) {
                 speechError = null
                 isGranddaughterNotified = false
                 hasNotifiedForSession = false
                 consecutiveHighCount = 0
                 lastEvaluatedAnalysis = null
                 speechManager.startListening()
-                if (hasPhonePermission) {
-                    callStateMonitor.start()
-                } else {
-                    permissionLauncher.launch(
-                        arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_PHONE_STATE)
-                    )
-                }
+                callStateMonitor.start()
             } else {
-                permissionLauncher.launch(
-                    arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_PHONE_STATE)
-                )
+                speechError = null
+                isGranddaughterNotified = false
+                hasNotifiedForSession = false
+                consecutiveHighCount = 0
+                lastEvaluatedAnalysis = null
+
+                val missingPermissions = mutableListOf<String>()
+                if (!hasAudioPermission) missingPermissions.add(Manifest.permission.RECORD_AUDIO)
+                if (!hasPhonePermission) missingPermissions.add(Manifest.permission.READ_PHONE_STATE)
+
+                permissionLauncher.launch(missingPermissions.toTypedArray())
             }
         }
     }
@@ -393,6 +408,13 @@ fun GrandmaScreen(onSignOut: () -> Unit = {}) {
             gptReason = gptAnalysis?.reason,
             hasGptAnalysis = gptAnalysis != null,
             isGranddaughterNotified = isGranddaughterNotified
+        )
+
+        // Live Transcript Display
+        LiveTranscriptCard(
+            isListening = isListening,
+            finalizedText = finalizedText,
+            partialText = partialText
         )
 
         // Main Action Button
@@ -786,6 +808,95 @@ private fun ActiveVoiceSessionCard(
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
             ) {
                 Text("End Voice Call", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveTranscriptCard(
+    isListening: Boolean,
+    finalizedText: String,
+    partialText: String
+) {
+    val fullTranscript = remember(finalizedText, partialText) {
+        val trimmedFinal = finalizedText.trim()
+        val trimmedPartial = partialText.trim()
+        when {
+            trimmedFinal.isNotEmpty() && trimmedPartial.isNotEmpty() -> {
+                if (trimmedFinal.endsWith(trimmedPartial, ignoreCase = true)) {
+                    trimmedFinal
+                } else {
+                    "$trimmedFinal $trimmedPartial"
+                }
+            }
+            trimmedFinal.isNotEmpty() -> trimmedFinal
+            trimmedPartial.isNotEmpty() -> trimmedPartial
+            else -> ""
+        }
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(2.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp)),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Live Transcript",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (isListening) {
+                    Box(
+                        modifier = Modifier
+                            .background(
+                                color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.2f),
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "LIVE",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            if (fullTranscript.isNotBlank()) {
+                Text(
+                    text = fullTranscript,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Normal,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    lineHeight = 22.sp
+                )
+            } else {
+                Text(
+                    text = if (isListening) "Listening... speak now" else "No speech recorded yet.",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Normal,
+                    color = Color.Gray
+                )
             }
         }
     }
