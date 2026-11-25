@@ -441,6 +441,83 @@ const liveSessionHandler = async (req, res) => {
 
 app.post('/live-session', liveSessionHandler);
 
+// Endpoint for native turn-based voice conversation response
+const voiceResponseHandler = async (req, res) => {
+  try {
+    const { message, conversationHistory, caseContext } = req.body || {};
+
+    if (!message || typeof message !== 'string' || message.trim().length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid request: message string is required.'
+      });
+    }
+
+    if (!process.env.OPENAI_API_KEY) {
+      console.error('OPENAI_API_KEY is missing from environment variables.');
+      return res.status(500).json({
+        success: false,
+        error: 'Server configuration error.'
+      });
+    }
+
+    const messages = [
+      { role: 'system', content: LIVE_AGENT_INSTRUCTIONS }
+    ];
+
+    const sanitizedContext = sanitizeCaseContext(caseContext);
+    if (sanitizedContext) {
+      messages.push({
+        role: 'system',
+        content: formatContextMessage(sanitizedContext)
+      });
+    }
+
+    if (Array.isArray(conversationHistory)) {
+      for (const turn of conversationHistory) {
+        if (turn && typeof turn.role === 'string' && typeof turn.content === 'string') {
+          if (['user', 'assistant'].includes(turn.role)) {
+            messages.push({
+              role: turn.role,
+              content: turn.content
+            });
+          }
+        }
+      }
+    }
+
+    messages.push({ role: 'user', content: message.trim() });
+
+    console.log('Generating voice response with OpenAI GPT-4o-mini...');
+    const completion = await openai.chat.completions.create({
+      model: 'gpt-4o-mini',
+      messages: messages,
+      temperature: 0.7,
+      max_tokens: 250,
+    });
+
+    const aiResponse = completion.choices[0]?.message?.content?.trim();
+    if (!aiResponse) {
+      throw new Error('OpenAI returned empty response.');
+    }
+
+    console.log('Voice response generated successfully.');
+    return res.json({
+      success: true,
+      response: aiResponse
+    });
+
+  } catch (error) {
+    console.error('Error in /voice-response:', error.message);
+    return res.status(500).json({
+      success: false,
+      error: error.message || 'Internal server error during voice response generation.'
+    });
+  }
+};
+
+app.post('/voice-response', voiceResponseHandler);
+
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Backend server listening on http://0.0.0.0:${PORT}`);
