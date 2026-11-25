@@ -11,7 +11,7 @@ android {
     defaultConfig {
         applicationId = "com.example.noscam"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 37
         versionCode = 1
         versionName = "1.0"
 
@@ -59,4 +59,6 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
+
+    implementation("io.getstream:stream-webrtc-android:1.3.9")
 }

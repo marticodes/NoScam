@@ -54,9 +54,17 @@ import com.example.noscam.detection.RiskLevel
 import com.example.noscam.detection.ScamAnalysisResult
 import com.example.noscam.detection.ScamDetectionEngine
 import com.example.noscam.speech.SpeechToTextManager
+import com.example.noscam.telephony.CellularCallStateMonitor
+import com.example.noscam.voice.CallState
+import com.example.noscam.voice.CheckInManager
+import com.example.noscam.voice.CheckInNotificationManager
+import com.example.noscam.voice.RealtimeVoiceCallManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.seconds
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -166,6 +174,25 @@ fun GrandmaScreen(onSignOut: () -> Unit = {}) {
         }
     }
 
+    val voiceCallManager = remember { RealtimeVoiceCallManager(context) }
+    val voiceCallState by voiceCallManager.callState.collectAsState()
+    val voiceErrorMessage by voiceCallManager.errorMessage.collectAsState()
+    val isIncomingCheckIn by CheckInManager.incomingCheckIn.collectAsState()
+
+    val callStateMonitor = remember {
+        CellularCallStateMonitor(
+            context = context,
+            isMonitoringActive = { isListening },
+            onCallEndedTrigger = {
+                Log.d("GrandmaScreen", "Cellular call ended & 10s passed. Triggering check-in notification.")
+                CheckInNotificationManager.showCheckInNotification(context)
+                CheckInManager.triggerIncomingCheckIn()
+            }
+        ).apply {
+            start()
+        }
+    }
+
     val speechManager = remember {
         SpeechToTextManager(context).apply {
             onPartialResult = { partial ->
@@ -190,18 +217,42 @@ fun GrandmaScreen(onSignOut: () -> Unit = {}) {
         }
     }
 
+    var testingTriggerJob by remember { mutableStateOf<Job?>(null) }
+
     DisposableEffect(Unit) {
         onDispose {
+            testingTriggerJob?.cancel()
+            callStateMonitor.stop()
             speechManager.destroy()
+            voiceCallManager.destroy()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        CheckInManager.startVoiceCallEvent.collect {
+            Log.d("GrandmaScreen", "Received startVoiceCallEvent. Starting AI voice call with context.")
+            val latestGpt = GptAnalysisRepository.latestAnalysis.value
+            voiceCallManager.startCall(
+                analysis = latestGpt,
+                onSuccess = {
+                    Log.d("GrandmaScreen", "AI Voice Call connected successfully.")
+                },
+                onError = { err ->
+                    Log.e("GrandmaScreen", "AI Voice Call error: $err")
+                    Toast.makeText(context, "Voice call error: $err", Toast.LENGTH_SHORT).show()
+                }
+            )
         }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted) {
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        val audioGranted = permissions[Manifest.permission.RECORD_AUDIO] == true
+        if (audioGranted) {
             speechError = null
             speechManager.startListening()
+            callStateMonitor.start()
         } else {
             isListening = false
             speechError = "Microphone permission denied."
@@ -217,27 +268,56 @@ fun GrandmaScreen(onSignOut: () -> Unit = {}) {
             hasNotifiedForSession = false
             consecutiveHighCount = 0
             lastEvaluatedAnalysis = null
+
+            // TEMPORARY TESTING TRIGGER: Wait 10s after Stop Listening, then trigger post-call check-in & ringtone notification
+            testingTriggerJob?.cancel()
+            testingTriggerJob = scope.launch {
+                Log.d("GrandmaScreen", "[TEST MODE] Stop Listening pressed. Waiting 10s before check-in notification...")
+                Toast.makeText(context, "[TEST MODE] Stop Listening pressed. Check-in notification in 10s...", Toast.LENGTH_SHORT).show()
+                delay(10.seconds)
+                Log.d("GrandmaScreen", "[TEST MODE] 10s elapsed. Triggering check-in notification & ringtone.")
+                CheckInNotificationManager.showCheckInNotification(context)
+                CheckInManager.triggerIncomingCheckIn()
+            }
         } else {
+            // Cancel pending testing trigger if Grandma starts listening again
+            testingTriggerJob?.cancel()
+            testingTriggerJob = null
+
             if (!speechManager.isAvailable) {
                 speechError = "Speech recognition service is unavailable on this device."
                 Toast.makeText(context, speechError, Toast.LENGTH_LONG).show()
                 return
             }
 
-            val hasPermission = ContextCompat.checkSelfPermission(
+            val hasAudioPermission = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.RECORD_AUDIO
             ) == PackageManager.PERMISSION_GRANTED
 
-            if (hasPermission) {
+            val hasPhonePermission = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_PHONE_STATE
+            ) == PackageManager.PERMISSION_GRANTED
+
+            if (hasAudioPermission) {
                 speechError = null
                 isGranddaughterNotified = false
                 hasNotifiedForSession = false
                 consecutiveHighCount = 0
                 lastEvaluatedAnalysis = null
                 speechManager.startListening()
+                if (hasPhonePermission) {
+                    callStateMonitor.start()
+                } else {
+                    permissionLauncher.launch(
+                        arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_PHONE_STATE)
+                    )
+                }
             } else {
-                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                permissionLauncher.launch(
+                    arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_PHONE_STATE)
+                )
             }
         }
     }
@@ -281,6 +361,29 @@ fun GrandmaScreen(onSignOut: () -> Unit = {}) {
                     textAlign = TextAlign.Center
                 )
             }
+        }
+
+        if (isIncomingCheckIn) {
+            IncomingCheckInCard(
+                onAnswer = {
+                    CheckInNotificationManager.dismissNotification(context)
+                    CheckInManager.answerCheckIn()
+                },
+                onDecline = {
+                    CheckInNotificationManager.dismissNotification(context)
+                    CheckInManager.declineCheckIn()
+                }
+            )
+        }
+
+        if (voiceCallState != CallState.IDLE) {
+            ActiveVoiceSessionCard(
+                callState = voiceCallState,
+                errorMessage = voiceErrorMessage,
+                onEndCall = {
+                    voiceCallManager.stopCall()
+                }
+            )
         }
 
         // Simplified Status Display Card
@@ -563,4 +666,127 @@ private suspend fun sendScamAlertApi(
 @Composable
 fun GrandmaHomePlaceholder(user: Any? = null, group: Any? = null, onSignOut: () -> Unit = {}) {
     GrandmaScreen(onSignOut = onSignOut)
+}
+
+@Composable
+private fun IncomingCheckInCard(
+    onAnswer: () -> Unit,
+    onDecline: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(20.dp)),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "🤖 NoScam Check-in",
+                fontSize = 22.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "It's time for a quick check-in. Would you like to talk?",
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Button(
+                    onClick = onAnswer,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                ) {
+                    Text("Answer", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = onDecline,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                ) {
+                    Text("Decline", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveVoiceSessionCard(
+    callState: CallState,
+    errorMessage: String?,
+    onEndCall: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(3.dp, Color(0xFF2E7D32), RoundedCornerShape(20.dp)),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E9))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = Color(0xFF2E7D32),
+                    strokeWidth = 2.dp
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "📞 NoScam AI Voice Session",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF2E7D32)
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Session state: $callState",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.Black.copy(alpha = 0.8f)
+            )
+            errorMessage?.let { err ->
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = err,
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center
+                )
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+            Button(
+                onClick = onEndCall,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+            ) {
+                Text("End Voice Call", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
 }

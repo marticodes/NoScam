@@ -1,6 +1,7 @@
 package com.example.noscam
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -10,10 +11,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
-import android.content.Intent
 import com.example.noscam.data.repository.AlertRepository
 import com.example.noscam.ui.navigation.AppRoot
 import com.example.noscam.ui.theme.SafetyCheckInTheme
+import com.example.noscam.voice.CheckInManager
+import com.example.noscam.voice.CheckInNotificationManager
 import com.google.firebase.messaging.FirebaseMessaging
 
 class MainActivity : ComponentActivity() {
@@ -38,8 +40,7 @@ class MainActivity : ComponentActivity() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     val permissionLauncher = rememberLauncherForActivityResult(
                         contract = ActivityResultContracts.RequestPermission(),
-                        onResult = {}
-                    )
+                    ) { _ -> }
                     LaunchedEffect(Unit) {
                         permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
@@ -56,6 +57,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntentData(intent: Intent?) {
+        val action = intent?.action
+        if (action == CheckInNotificationManager.ACTION_ANSWER) {
+            CheckInNotificationManager.dismissNotification(this)
+            CheckInManager.answerCheckIn()
+        } else if (action == CheckInNotificationManager.ACTION_DECLINE) {
+            CheckInNotificationManager.dismissNotification(this)
+            CheckInManager.declineCheckIn()
+        }
+
         val title = intent?.getStringExtra("title")
         val body = intent?.getStringExtra("body")
         val riskLevel = intent?.getStringExtra("riskLevel")
