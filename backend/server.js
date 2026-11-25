@@ -355,7 +355,7 @@ const createRealtimeSession = (sdpOffer, apiKey) => {
     const options = {
       hostname: 'api.openai.com',
       port: 443,
-      path: '/v1/realtime?model=gpt-4o-realtime-preview-2024-10-01',
+      path: '/v1/realtime/calls?model=gpt-4o-realtime-preview',
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${apiKey}`,
