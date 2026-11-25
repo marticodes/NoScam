@@ -350,10 +350,48 @@ const createLiveSession = (payload, apiKey) => {
   });
 };
 
-// Endpoint for OpenAI GPT-Live WebRTC voice session negotiation
+const createRealtimeSession = (sdpOffer, apiKey) => {
+  return new Promise((resolve, reject) => {
+    const options = {
+      hostname: 'api.openai.com',
+      port: 443,
+      path: '/v1/realtime?model=gpt-4o-realtime-preview-2024-10-01',
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${apiKey}`,
+        'Content-Type': 'application/sdp',
+        'OpenAI-Beta': 'realtime=v1',
+        'Content-Length': Buffer.byteLength(sdpOffer),
+      },
+    };
+
+    const req = https.request(options, (res) => {
+      let body = '';
+      res.on('data', (chunk) => {
+        body += chunk;
+      });
+      res.on('end', () => {
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          resolve(body);
+        } else {
+          reject(new Error(`OpenAI Realtime API returned status ${res.statusCode}: ${body}`));
+        }
+      });
+    });
+
+    req.on('error', (err) => {
+      reject(err);
+    });
+
+    req.write(sdpOffer);
+    req.end();
+  });
+};
+
+// Endpoint for OpenAI Realtime WebRTC voice session negotiation
 const liveSessionHandler = async (req, res) => {
   try {
-    const { sdp, caseContext } = req.body || {};
+    const { sdp } = req.body || {};
 
     if (!sdp || typeof sdp !== 'string' || sdp.trim().length === 0) {
       return res.status(400).json({
@@ -370,61 +408,12 @@ const liveSessionHandler = async (req, res) => {
       });
     }
 
-    const sanitizedContext = sanitizeCaseContext(caseContext);
+    console.log('Initiating OpenAI Realtime WebRTC session negotiation...');
+    const answerSdp = await createRealtimeSession(sdp, process.env.OPENAI_API_KEY);
 
-    const sessionObj = {
-      model: 'gpt-live-1.1',
-      instructions: LIVE_AGENT_INSTRUCTIONS,
-      audio: {
-        output: {
-          voice: 'marin'
-        }
-      }
-    };
-
-    if (sanitizedContext) {
-      const contextText = formatContextMessage(sanitizedContext);
-      sessionObj.input = [
-        {
-          type: 'message',
-          role: 'user',
-          content: [
-            {
-              type: 'input_text',
-              text: contextText
-            }
-          ]
-        }
-      ];
-    }
-
-    const payload = {
-      session: sessionObj,
-      transport: {
-        type: 'webrtc',
-        sdp: sdp
-      }
-    };
-
-    console.log('Initiating GPT-Live session request to OpenAI...');
-    const openAiResponse = await createLiveSession(payload, process.env.OPENAI_API_KEY);
-
-    const sessionId = openAiResponse.session?.id || openAiResponse.id;
-    const answerSdp = openAiResponse.transport?.sdp || openAiResponse.sdp;
-
-    if (!answerSdp) {
-      console.error('OpenAI GPT-Live response did not contain SDP answer.');
-      return res.status(502).json({
-        success: false,
-        error: 'Failed to negotiate WebRTC session with AI service.'
-      });
-    }
-
-    console.log(`GPT-Live session created successfully [id: ${sessionId || 'unknown'}].`);
-
+    console.log('OpenAI Realtime WebRTC session established successfully.');
     return res.json({
       success: true,
-      id: sessionId,
       transport: {
         type: 'webrtc',
         sdp: answerSdp
@@ -434,7 +423,7 @@ const liveSessionHandler = async (req, res) => {
     console.error('Error in /live-session:', error.message);
     return res.status(500).json({
       success: false,
-      error: 'Internal server error during live session negotiation.'
+      error: error.message || 'Internal server error during live session negotiation.'
     });
   }
 };

@@ -58,11 +58,10 @@ import com.example.noscam.detection.ScamAnalysisResult
 import com.example.noscam.detection.ScamDetectionEngine
 import com.example.noscam.speech.SpeechToTextManager
 import com.example.noscam.telephony.CellularCallStateMonitor
+import com.example.noscam.voice.CallState
 import com.example.noscam.voice.CheckInManager
 import com.example.noscam.voice.CheckInNotificationManager
-import com.example.noscam.voice.ConversationTurn
-import com.example.noscam.voice.NativeVoiceConversationManager
-import com.example.noscam.voice.NativeVoiceState
+import com.example.noscam.voice.RealtimeVoiceCallManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -178,10 +177,9 @@ fun GrandmaScreen(onSignOut: () -> Unit = {}) {
         }
     }
 
-    val nativeVoiceManager = remember { NativeVoiceConversationManager(context) }
-    val nativeVoiceState by nativeVoiceManager.state.collectAsState()
-    val nativeVoiceError by nativeVoiceManager.errorMessage.collectAsState()
-    val nativeVoiceTranscript by nativeVoiceManager.transcript.collectAsState()
+    val voiceCallManager = remember { RealtimeVoiceCallManager(context) }
+    val voiceCallState by voiceCallManager.callState.collectAsState()
+    val voiceErrorMessage by voiceCallManager.errorMessage.collectAsState()
     val isIncomingCheckIn by CheckInManager.incomingCheckIn.collectAsState()
 
     val callStateMonitor = remember {
@@ -233,15 +231,24 @@ fun GrandmaScreen(onSignOut: () -> Unit = {}) {
             testingTriggerJob?.cancel()
             callStateMonitor.stop()
             speechManager.destroy()
-            nativeVoiceManager.destroy()
+            voiceCallManager.destroy()
         }
     }
 
     LaunchedEffect(Unit) {
         CheckInManager.startVoiceCallEvent.collect {
-            Log.d("GrandmaScreen", "Received startVoiceCallEvent. Starting native AI voice conversation.")
+            Log.d("GrandmaScreen", "Received startVoiceCallEvent. Starting AI voice call with context.")
             val latestGpt = GptAnalysisRepository.latestAnalysis.value
-            nativeVoiceManager.startConversation(latestGpt)
+            voiceCallManager.startCall(
+                analysis = latestGpt,
+                onSuccess = {
+                    Log.d("GrandmaScreen", "AI Voice Call connected successfully.")
+                },
+                onError = { err ->
+                    Log.e("GrandmaScreen", "AI Voice Call error: $err")
+                    Toast.makeText(context, "Voice call error: $err", Toast.LENGTH_SHORT).show()
+                }
+            )
         }
     }
 
@@ -384,13 +391,12 @@ fun GrandmaScreen(onSignOut: () -> Unit = {}) {
             )
         }
 
-        if (nativeVoiceState != NativeVoiceState.IDLE && nativeVoiceState != NativeVoiceState.ENDED) {
-            ActiveNativeVoiceSessionCard(
-                state = nativeVoiceState,
-                errorMessage = nativeVoiceError,
-                transcript = nativeVoiceTranscript,
+        if (voiceCallState != CallState.IDLE) {
+            ActiveVoiceSessionCard(
+                callState = voiceCallState,
+                errorMessage = voiceErrorMessage,
                 onEndCall = {
-                    nativeVoiceManager.endConversation()
+                    voiceCallManager.stopCall()
                 }
             )
         }
@@ -411,8 +417,8 @@ fun GrandmaScreen(onSignOut: () -> Unit = {}) {
             partialText = partialText
         )
 
-        // Start AI Conversation Button (when not active)
-        if (nativeVoiceState == NativeVoiceState.IDLE || nativeVoiceState == NativeVoiceState.ENDED || nativeVoiceState == NativeVoiceState.ERROR) {
+        // Start AI Voice Call Button (when idle)
+        if (voiceCallState == CallState.IDLE) {
             Button(
                 onClick = {
                     val hasAudioPermission = ContextCompat.checkSelfPermission(
@@ -422,9 +428,18 @@ fun GrandmaScreen(onSignOut: () -> Unit = {}) {
 
                     if (hasAudioPermission) {
                         val latestGpt = GptAnalysisRepository.latestAnalysis.value
-                        nativeVoiceManager.startConversation(latestGpt)
+                        voiceCallManager.startCall(
+                            analysis = latestGpt,
+                            onSuccess = {
+                                Log.d("GrandmaScreen", "AI Voice Call connected successfully.")
+                            },
+                            onError = { err ->
+                                Log.e("GrandmaScreen", "AI Voice Call error: $err")
+                                Toast.makeText(context, "Voice call error: $err", Toast.LENGTH_SHORT).show()
+                            }
+                        )
                     } else {
-                        Toast.makeText(context, "Microphone permission is required for AI conversation", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Microphone permission is required for AI voice call", Toast.LENGTH_SHORT).show()
                     }
                 },
                 modifier = Modifier
@@ -434,7 +449,7 @@ fun GrandmaScreen(onSignOut: () -> Unit = {}) {
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32))
             ) {
                 Text(
-                    text = "Start AI Conversation",
+                    text = "Start AI Voice Call",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White
@@ -776,22 +791,11 @@ private fun IncomingCheckInCard(
 }
 
 @Composable
-private fun ActiveNativeVoiceSessionCard(
-    state: NativeVoiceState,
+private fun ActiveVoiceSessionCard(
+    callState: CallState,
     errorMessage: String?,
-    transcript: List<ConversationTurn>,
     onEndCall: () -> Unit
 ) {
-    val stateText = when (state) {
-        NativeVoiceState.INITIALIZING -> "Preparing conversation..."
-        NativeVoiceState.GREETING -> "L'assistente ti sta salutando..."
-        NativeVoiceState.LISTENING -> "Ti sto ascoltando..."
-        NativeVoiceState.THINKING -> "Sto pensando..."
-        NativeVoiceState.SPEAKING -> "L'assistente sta parlando..."
-        NativeVoiceState.ERROR -> "Errore di connessione o audio"
-        else -> state.name
-    }
-
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -806,16 +810,14 @@ private fun ActiveNativeVoiceSessionCard(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (state == NativeVoiceState.LISTENING || state == NativeVoiceState.SPEAKING || state == NativeVoiceState.THINKING || state == NativeVoiceState.GREETING) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        color = Color(0xFF2E7D32),
-                        strokeWidth = 2.dp
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                }
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = Color(0xFF2E7D32),
+                    strokeWidth = 2.dp
+                )
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "🤖 NoScam AI Voice Assistant",
+                    text = "📞 NoScam AI Voice Session",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF2E7D32)
@@ -823,11 +825,10 @@ private fun ActiveNativeVoiceSessionCard(
             }
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = stateText,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF1B5E20),
-                textAlign = TextAlign.Center
+                text = "Session state: $callState",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.Black.copy(alpha = 0.8f)
             )
             errorMessage?.let { err ->
                 Spacer(modifier = Modifier.height(4.dp))
@@ -838,42 +839,7 @@ private fun ActiveNativeVoiceSessionCard(
                     textAlign = TextAlign.Center
                 )
             }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            if (transcript.isNotEmpty()) {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(140.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White)
-                ) {
-                    val scrollState = rememberScrollState()
-                    LaunchedEffect(transcript.size) {
-                        scrollState.animateScrollTo(scrollState.maxValue)
-                    }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(10.dp)
-                            .verticalScroll(scrollState),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        for (turn in transcript) {
-                            val isAssistant = turn.role == "assistant"
-                            Text(
-                                text = "${if (isAssistant) "AI: " else "Tu: "}${turn.content}",
-                                fontSize = 14.sp,
-                                fontWeight = if (isAssistant) FontWeight.Medium else FontWeight.Normal,
-                                color = if (isAssistant) Color(0xFF1B5E20) else Color.DarkGray
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-            }
-
+            Spacer(modifier = Modifier.height(14.dp))
             Button(
                 onClick = onEndCall,
                 modifier = Modifier
@@ -881,7 +847,7 @@ private fun ActiveNativeVoiceSessionCard(
                     .height(48.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
             ) {
-                Text("End AI Conversation", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("End Voice Call", fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
         }
     }

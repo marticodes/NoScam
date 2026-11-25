@@ -1,3 +1,5 @@
+@file:Suppress("unused", "UNUSED_PARAMETER", "RedundantSuppression", "DEPRECATION", "SameParameterValue")
+
 package com.example.noscam.voice
 
 import android.Manifest
@@ -318,34 +320,49 @@ class RealtimeVoiceCallManager(context: Context) {
 
     @Suppress("DEPRECATION")
     private fun configureAudioMode() {
-        audioManager?.let { am ->
-            originalAudioMode = am.mode
-            originalSpeakerOn = am.isSpeakerphoneOn
-            am.mode = AudioManager.MODE_IN_COMMUNICATION
+        try {
+            audioManager?.let { am ->
+                originalAudioMode = am.mode
+                originalSpeakerOn = am.isSpeakerphoneOn
+                am.mode = AudioManager.MODE_IN_COMMUNICATION
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val devices = am.availableCommunicationDevices
-                val speakerDevice = devices.find { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-                if (speakerDevice != null) {
-                    val success = am.setCommunicationDevice(speakerDevice)
-                    Log.d(TAG, "Set communication device to speaker: $success")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    try {
+                        val devices = am.availableCommunicationDevices
+                        val speakerDevice = devices.find { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                        if (speakerDevice != null) {
+                            val success = am.setCommunicationDevice(speakerDevice)
+                            Log.d(TAG, "Set communication device to speaker: $success")
+                        } else {
+                            am.isSpeakerphoneOn = true
+                        }
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Failed to set communication device: ${t.message}")
+                        am.isSpeakerphoneOn = true
+                    }
                 } else {
                     am.isSpeakerphoneOn = true
                 }
-            } else {
-                am.isSpeakerphoneOn = true
             }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Error configuring audio mode: ${t.message}", t)
         }
     }
 
     @Suppress("DEPRECATION")
     private fun restoreAudioMode() {
-        audioManager?.let { am ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                am.clearCommunicationDevice()
+        try {
+            audioManager?.let { am ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    try {
+                        am.clearCommunicationDevice()
+                    } catch (_: Throwable) {}
+                }
+                am.isSpeakerphoneOn = originalSpeakerOn
+                am.mode = originalAudioMode
             }
-            am.isSpeakerphoneOn = originalSpeakerOn
-            am.mode = originalAudioMode
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error restoring audio mode: ${t.message}")
         }
     }
 
