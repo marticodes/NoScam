@@ -3,7 +3,9 @@ package com.example.noscam.voice
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -62,6 +64,7 @@ class RealtimeVoiceCallManager(context: Context) {
 
     private val audioManager = applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var originalAudioMode: Int = AudioManager.MODE_NORMAL
+    private var originalSpeakerOn: Boolean = false
 
     @Volatile
     private var isDestroyed = false
@@ -316,15 +319,35 @@ class RealtimeVoiceCallManager(context: Context) {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun configureAudioMode() {
         audioManager?.let { am ->
             originalAudioMode = am.mode
+            originalSpeakerOn = am.isSpeakerphoneOn
             am.mode = AudioManager.MODE_IN_COMMUNICATION
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val devices = am.availableCommunicationDevices
+                val speakerDevice = devices.find { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                if (speakerDevice != null) {
+                    val success = am.setCommunicationDevice(speakerDevice)
+                    Log.d(TAG, "Set communication device to speaker: $success")
+                } else {
+                    am.isSpeakerphoneOn = true
+                }
+            } else {
+                am.isSpeakerphoneOn = true
+            }
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun restoreAudioMode() {
         audioManager?.let { am ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                am.clearCommunicationDevice()
+            }
+            am.isSpeakerphoneOn = originalSpeakerOn
             am.mode = originalAudioMode
         }
     }
