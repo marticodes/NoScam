@@ -384,7 +384,9 @@ class RealtimeVoiceCallManager(context: Context) {
         val pcf = factory ?: throw IllegalStateException("PeerConnectionFactory is not initialized")
 
         val iceServers = listOf(
-            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
+            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
+            PeerConnection.IceServer.builder("stun1.l.google.com:19302").createIceServer(),
+            PeerConnection.IceServer.builder("stun.stunprotocol.org:3478").createIceServer()
         )
         val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
