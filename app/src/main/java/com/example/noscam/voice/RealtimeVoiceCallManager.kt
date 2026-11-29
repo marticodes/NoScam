@@ -486,9 +486,12 @@ class RealtimeVoiceCallManager(context: Context) {
                 Log.d(TAG, "IceGatheringState changed: $state (session $activeCallId)")
                 if (activeCallId != currentCallId) return
                 if (state != null) {
-                    synchronized(this@RealtimeVoiceCallManager) {
-                        iceGatheringListener?.invoke(state)
-                    }
+                    // Do not take the manager lock here. This runs on WebRTC's signaling thread,
+                    // and another thread may hold the lock while calling into PeerConnection
+                    // (which waits for this same signaling thread), causing a deadlock.
+                    // iceGatheringListener is @Volatile, so reading it without the lock is safe.
+                    val listener = iceGatheringListener
+                    listener?.invoke(state)
                 }
             }
 
@@ -644,16 +647,20 @@ class RealtimeVoiceCallManager(context: Context) {
                     }
                 }
             }
+        }
 
-            if (pc.iceGatheringState() == PeerConnection.IceGatheringState.COMPLETE) {
-                val currentSdp = pc.localDescription
-                if (currentSdp != null) {
-                    completeGathering(Result.success(currentSdp))
-                } else {
-                    completeGathering(Result.failure(IllegalStateException("Local description is null")))
-                }
-                return@suspendCancellableCoroutine
+        // Called outside the manager lock: PeerConnection calls block until WebRTC's signaling
+        // thread answers, and that thread may itself be waiting for the lock (deadlock).
+        // If gathering completes between registering the listener and this check, both paths
+        // call completeGathering, and the guard makes sure the continuation resumes only once.
+        if (pc.iceGatheringState() == PeerConnection.IceGatheringState.COMPLETE) {
+            val currentSdp = pc.localDescription
+            if (currentSdp != null) {
+                completeGathering(Result.success(currentSdp))
+            } else {
+                completeGathering(Result.failure(IllegalStateException("Local description is null")))
             }
+            return@suspendCancellableCoroutine
         }
 
         mainHandler.postDelayed(runnable, ICE_GATHERING_TIMEOUT_MS)
