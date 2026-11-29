@@ -42,6 +42,7 @@ import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -81,6 +82,9 @@ class RealtimeVoiceCallManager(context: Context) {
     private var currentCallId = 0L
 
     private var startCallJob: Job? = null
+
+    @Volatile
+    private var activeBackendConnection: HttpURLConnection? = null
 
     @Volatile
     private var iceGatheringListener: ((PeerConnection.IceGatheringState) -> Unit)? = null
@@ -167,9 +171,20 @@ class RealtimeVoiceCallManager(context: Context) {
                 cleanupResources(callId)
                 throw e
             } catch (e: Exception) {
+                if (!isActive) {
+                    // The user ended the call while startup was in progress (e.g. the backend
+                    // request was aborted by stopCall). This is not an error to report.
+                    Log.d(TAG, "Startup for session $callId ended after cancellation: ${e.message}")
+                    cleanupResources(callId)
+                    return@launch
+                }
                 if (callId == currentCallId) {
                     Log.e(TAG, "Failed to start voice call (session $callId): ${e.message}", e)
-                    val msg = e.localizedMessage ?: "Failed to establish voice call."
+                    val msg = if (e is SocketTimeoutException) {
+                        "The server did not respond in time (it may be waking up). Please try again."
+                    } else {
+                        e.localizedMessage ?: "Failed to establish voice call."
+                    }
                     _errorMessage.value = msg
                     _callState.value = CallState.ERROR
                     fireErrorCallback(msg)
@@ -185,16 +200,25 @@ class RealtimeVoiceCallManager(context: Context) {
         }
     }
 
+    /**
+     * Ends the current call.
+     *
+     * @param userInitiated true when the user pressed End/Close. After cleanup the state returns
+     * to IDLE so the UI hides the session card and shows the start button again. Internal
+     * teardowns (timeouts, ICE failures) pass false so the ERROR/DISCONNECTED state and its
+     * message stay visible until the user dismisses them.
+     */
     @Synchronized
-    fun stopCall() {
+    fun stopCall(userInitiated: Boolean = true) {
         val callId = currentCallId
-        Log.d(TAG, "Stopping WebRTC voice call (session $callId).")
+        Log.d(TAG, "Stopping WebRTC voice call (session $callId, userInitiated=$userInitiated).")
 
         isCleaningUp = true
 
         val jobToCancel = startCallJob
         startCallJob = null
         jobToCancel?.cancel()
+        abortBackendRequest()
 
         cancelTimers()
         if (_callState.value != CallState.DISCONNECTED && _callState.value != CallState.ERROR) {
@@ -203,7 +227,29 @@ class RealtimeVoiceCallManager(context: Context) {
 
         mainHandler.post {
             cleanupResources(callId)
+            if (userInitiated && callId == currentCallId) {
+                _callState.value = CallState.IDLE
+                _errorMessage.value = null
+            }
         }
+    }
+
+    /**
+     * A blocking HTTP read is not interrupted by coroutine cancellation, so with a long
+     * read timeout the startup coroutine could keep the manager busy for up to a minute
+     * after the user ends the call. Disconnecting the connection aborts the read.
+     * disconnect() closes the socket, so it is done off the main thread.
+     */
+    private fun abortBackendRequest() {
+        val conn = activeBackendConnection ?: return
+        activeBackendConnection = null
+        Thread {
+            try {
+                conn.disconnect()
+            } catch (e: Exception) {
+                Log.w(TAG, "Error aborting backend request: ${e.message}")
+            }
+        }.start()
     }
 
     @Synchronized
@@ -215,6 +261,7 @@ class RealtimeVoiceCallManager(context: Context) {
         val jobToCancel = startCallJob
         startCallJob = null
         jobToCancel?.cancel()
+        abortBackendRequest()
 
         cancelTimers()
         cleanupResources(callId)
@@ -267,7 +314,7 @@ class RealtimeVoiceCallManager(context: Context) {
                 _callState.value = CallState.ERROR
                 fireErrorCallback(msg)
                 scope.launch {
-                    stopCall()
+                    stopCall(userInitiated = false)
                 }
             }
         }
@@ -289,7 +336,7 @@ class RealtimeVoiceCallManager(context: Context) {
                 _errorMessage.value = msg
                 _callState.value = CallState.DISCONNECTED
                 scope.launch {
-                    stopCall()
+                    stopCall(userInitiated = false)
                 }
             }
         }
@@ -425,7 +472,7 @@ class RealtimeVoiceCallManager(context: Context) {
                             _callState.value = CallState.ERROR
                             fireErrorCallback(msg)
                             scope.launch {
-                                stopCall()
+                                stopCall(userInitiated = false)
                             }
                         }
                     }
@@ -647,11 +694,14 @@ class RealtimeVoiceCallManager(context: Context) {
         try {
             val url = URL(BACKEND_URL)
             conn = url.openConnection() as HttpURLConnection
+            activeBackendConnection = conn
             conn.requestMethod = "POST"
             conn.setRequestProperty("Content-Type", "application/json")
             conn.doOutput = true
             conn.connectTimeout = 5000
-            conn.readTimeout = 5000
+            // The backend runs on Render's free tier, which sleeps when idle and takes
+            // ~30-60s to wake up. A short read timeout fails every call made while it sleeps.
+            conn.readTimeout = BACKEND_READ_TIMEOUT_MS
 
             val jsonPayload = JSONObject().apply {
                 put("sdp", offerSdpText)
@@ -661,6 +711,13 @@ class RealtimeVoiceCallManager(context: Context) {
                         put("reason", gpt.reason)
                         put("indicators", JSONArray(gpt.indicators))
                         put("confidence", gpt.confidence)
+                    })
+                    // The backend's /live-session reads `caseContext` with snake_case keys
+                    // (see sanitizeCaseContext in backend/server.js) and ignores `context`.
+                    put("caseContext", JSONObject().apply {
+                        put("risk_level", gpt.riskLevel)
+                        put("reason", gpt.reason)
+                        put("indicators", JSONArray(gpt.indicators))
                     })
                 }
             }.toString()
@@ -694,6 +751,9 @@ class RealtimeVoiceCallManager(context: Context) {
 
             answerSdp
         } finally {
+            if (activeBackendConnection === conn) {
+                activeBackendConnection = null
+            }
             conn?.disconnect()
         }
     }
@@ -771,6 +831,7 @@ class RealtimeVoiceCallManager(context: Context) {
         private const val BACKEND_URL = "https://noscam-backend.onrender.com/live-session"
         private const val AUDIO_TRACK_ID = "ARDAMSa0"
         private const val STREAM_ID = "ARDAMS"
+        private const val BACKEND_READ_TIMEOUT_MS = 60_000
         private const val ICE_GATHERING_TIMEOUT_MS = 5000L
         private const val ICE_CONNECTION_TIMEOUT_MS = 15000L
         private const val ICE_DISCONNECT_RECOVERY_TIMEOUT_MS = 5000L

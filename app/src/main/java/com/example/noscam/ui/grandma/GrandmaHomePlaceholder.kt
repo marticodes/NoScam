@@ -810,11 +810,16 @@ private fun ActiveVoiceSessionCard(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    color = Color(0xFF2E7D32),
-                    strokeWidth = 2.dp
-                )
+                // Spinner only while actually connecting; otherwise a static status icon.
+                when (callState) {
+                    CallState.CONNECTING -> CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = Color(0xFF2E7D32),
+                        strokeWidth = 2.dp
+                    )
+                    CallState.CONNECTED -> Text("🔊", fontSize = 20.sp)
+                    else -> Text("⚠️", fontSize = 20.sp)
+                }
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "📞 NoScam AI Voice Session",
@@ -847,7 +852,8 @@ private fun ActiveVoiceSessionCard(
                     .height(48.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
             ) {
-                Text("End Voice Call", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                val isActive = callState == CallState.CONNECTING || callState == CallState.CONNECTED
+                Text(if (isActive) "End Voice Call" else "Close", fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
